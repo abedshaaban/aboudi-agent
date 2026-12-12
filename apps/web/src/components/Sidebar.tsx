@@ -272,6 +272,7 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SidebarMachineScopeMenu } from "./sidebar/SidebarMachineScopeMenu";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -1079,6 +1080,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const persistedEnvironmentScopeIds = useUiStateStore((store) => store.sidebarEnvironmentScopeIds);
+  const setPersistedEnvironmentScopeIds = useUiStateStore(
+    (store) => store.setSidebarEnvironmentScopeIds,
+  );
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
@@ -1184,6 +1189,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeThreadRef === null
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+  // A machine that is gone reads as no filter for it; the stored ids are left alone, so the
+  // filter returns with its machine.
+  const environmentScopeIds = persistedEnvironmentScopeIds.filter((environmentId) =>
+    environmentLabelById.has(environmentId as EnvironmentId),
+  );
+  const machineScopeOptions = [...environmentLabelById].map(([environmentId, label]) => ({
+    environmentId,
+    label,
+    threadCount: threads.filter(
+      (thread) => thread.environmentId === environmentId && thread.archivedAt === null,
+    ).length,
+  }));
+  // The open thread stays listed, so a link or the palette can open one on a hidden machine.
+  const machineScopedThreads =
+    environmentScopeIds.length === 0
+      ? listedThreads
+      : listedThreads.filter(
+          (thread) =>
+            environmentScopeIds.includes(thread.environmentId) ||
+            threadShellKey(thread) === routeRowThreadKey,
+        );
+  const setEnvironmentScopeIds = useStableCallback((environmentIds: readonly string[]) => {
+    clearSelection();
+    setPersistedEnvironmentScopeIds(environmentIds);
+    scrollSidebarToTop(sidebarContentRef.current);
+  });
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -1256,7 +1287,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }),
         )
       : undefined;
-  const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
+  const searchEnvironmentIds =
+    environmentScopeIds.length === 0
+      ? connectedEnvironmentIds
+      : connectedEnvironmentIds.filter((environmentId) =>
+          environmentScopeIds.includes(environmentId),
+        );
+  const threadSearch = useThreadSearch(searchEnvironmentIds, threadSearchQuery, {
     ...(scopedProjectGroups.length === 0
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
@@ -1386,7 +1423,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: machineScopedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -3526,6 +3563,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onOpenAddProject={openAddProjectCommandPalette}
                 />
               }
+              machineScope={
+                machineScopeOptions.length > 1 ? (
+                  <SidebarMachineScopeMenu
+                    machines={machineScopeOptions}
+                    scopedEnvironmentIds={environmentScopeIds}
+                    environmentMachineById={environmentMachineById}
+                    onSetScopedEnvironmentIds={setEnvironmentScopeIds}
+                  />
+                ) : null
+              }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
@@ -3672,6 +3719,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                   >
                     <T>Show all projects</T>
+                  </button>
+                </>
+              ) : environmentScopeIds.length > 0 ? (
+                <>
+                  <span>
+                    <T>No threads on the selected machines</T>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEnvironmentScopeIds([])}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                  >
+                    <T>Show all machines</T>
                   </button>
                 </>
               ) : (
