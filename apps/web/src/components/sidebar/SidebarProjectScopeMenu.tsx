@@ -53,13 +53,20 @@ function ProjectScopeRowIcon(props: {
   readonly children: ReactNode;
 }) {
   return (
-    <span className="relative flex shrink-0">
+    <span className="flex shrink-0 items-center gap-2">
+      <span
+        aria-hidden
+        className={
+          props.isSelected
+            ? "grid size-3.5 place-items-center rounded-sm border border-primary bg-primary"
+            : "grid size-3.5 place-items-center rounded-sm border border-input"
+        }
+      >
+        {props.isSelected ? (
+          <CheckIcon className="size-2.5 text-primary-foreground" strokeWidth={4} />
+        ) : null}
+      </span>
       {props.children}
-      {props.isSelected ? (
-        <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
-          <CheckIcon className="size-2 text-primary-foreground" strokeWidth={4} aria-hidden />
-        </span>
-      ) : null}
     </span>
   );
 }
@@ -224,12 +231,8 @@ export function SidebarProjectScopeMenu({
           return;
         }
         if (!key) return;
-        if (
-          key !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
-          key !== ALL_PROJECTS_SCOPE_VALUE &&
-          eventDetails.event instanceof MouseEvent &&
-          eventDetails.event.shiftKey
-        ) {
+        // Projects tick on and off like checkboxes, so the picker stays open to choose several.
+        if (key !== ADD_PROJECT_SCOPE_ITEM_VALUE && key !== ALL_PROJECTS_SCOPE_VALUE) {
           // Canceling skips Base UI's commit, which would freeze the search query, and its close.
           eventDetails.cancel();
           onToggleProjectScopeKey(key);
@@ -440,6 +443,11 @@ export function SidebarProjectScopeMenu({
             );
           }}
         />
+        <div className="border-t border-border/60 px-3 py-1.5 text-xs text-muted-foreground">
+          {projectScopeKeys.length > 1
+            ? gt`${{ count: projectScopeKeys.length }} projects selected`
+            : gt`Tick the projects to show`}
+        </div>
       </ComboboxPopup>
     </Combobox>
   );
