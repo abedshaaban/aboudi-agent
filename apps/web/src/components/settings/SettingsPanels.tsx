@@ -3,6 +3,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
+import { useStartOnHomePage } from "../../hooks/useStartOnHomePage";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
@@ -885,9 +886,30 @@ export function GeneralSettingsPanel() {
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
+  const [startOnHomePage, setStartOnHomePage] = useStartOnHomePage();
 
   return (
     <SettingsPageContainer>
+      <SettingsSection id="startup" title={gt`Startup`}>
+        <SettingsRow
+          title={gt`Open a home page`}
+          devicePreference
+          description={
+            <T>
+              On launch, show a home page with a launcher and cards for running threads, recent
+              threads, open pull requests, and usage, instead of starting a new thread.
+            </T>
+          }
+          control={
+            <Switch
+              checked={startOnHomePage}
+              onCheckedChange={(checked) => setStartOnHomePage(Boolean(checked))}
+              aria-label={gt`Open a home page on launch`}
+            />
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow

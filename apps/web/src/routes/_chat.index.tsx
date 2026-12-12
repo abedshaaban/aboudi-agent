@@ -6,6 +6,8 @@ import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
+import { HomePage } from "../components/home/HomePage";
+import { useStartOnHomePage } from "../hooks/useStartOnHomePage";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
@@ -25,11 +27,15 @@ import { useEnvironments } from "../state/environments";
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
+  const [startOnHomePage] = useStartOnHomePage();
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
   }
+
+  // When enabled, land on the home page instead of auto-starting a draft thread.
+  if (startOnHomePage) return <HomePage />;
 
   return <IndexDraftLanding />;
 }
