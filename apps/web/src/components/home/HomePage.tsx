@@ -1,71 +1,59 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
-  collectLimitAccounts,
-  collectLimitPools,
-  displayLimitWindows,
-  type LimitPool,
-  usageLimitDisplayPercent,
-} from "@t3tools/shared/usageLimits";
+  scopedProjectKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   ActivityIcon,
-  ChartNoAxesColumnIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   ClockIcon,
   CoffeeIcon,
   GaugeIcon,
+  HouseIcon,
   MessageSquareDashedIcon,
+  MessageSquareIcon,
+  PlusIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useId, useState } from "react";
 
+import { openCommandPalette } from "../../commandPaletteBus";
 import { isElectron } from "../../env";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
-import { cn } from "../../lib/utils";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
-import { buildThreadRouteParams } from "../../threadRoutes";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { cn } from "../../lib/utils";
+import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { NoProjectsHero } from "../NoProjectsHero";
-import { providerClients } from "../settings/providerDriverMeta";
+import { PULL_REQUEST_STATE_PRESENTATION, PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Button } from "../ui/button";
-import { EmptyDescription } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
-import { barColor } from "../usage/UsageLimits";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { UsageAccountCards } from "./UsageAccountCards";
 
+const ACCOUNT_PREVIEW_COUNT = 2;
 const RECENT_LIMIT = 6;
-const PR_LIMIT = 12;
-const LOW_REMAINING_PERCENT = 15;
-
-// A soft accent glow at the top so the home surface reads as its own place, in either theme.
-const HOME_BACKGROUND =
-  "radial-gradient(1100px 420px at 18% -8%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 60%), radial-gradient(900px 380px at 100% 0%, color-mix(in oklab, var(--primary) 6%, transparent), transparent 55%)";
+const PR_PREVIEW_COUNT = 8;
+type Threads = ReturnType<typeof useVisibleThreadShells>;
 
 const rowClassName =
-  "flex w-full cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-start text-sm text-foreground outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+  "group/row flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-start text-sm outline-none transition-colors hover:bg-foreground/5 focus-visible:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
-function useThreads() {
-  return useVisibleThreadShells();
+function isRunning(thread: Threads[number]) {
+  return threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true;
 }
 
-function runningThreadsOf(threads: ReturnType<typeof useThreads>) {
-  return threads.filter(
-    (thread) =>
-      thread.archivedAt === null &&
-      (threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true),
-  );
-}
-
-function openPrsOf(threads: ReturnType<typeof useThreads>) {
+function openPrsOf(threads: Threads) {
   const seen = new Set<string>();
   const prs: Array<{
     readonly key: string;
@@ -76,7 +64,6 @@ function openPrsOf(threads: ReturnType<typeof useThreads>) {
     readonly isDraft: boolean;
   }> = [];
   for (const thread of threads) {
-    if (thread.archivedAt !== null) continue;
     for (const pr of thread.pullRequests) {
       if (pr.snapshot?.state !== "open") continue;
       const key = `${pr.host}/${pr.repository}#${pr.number}`;
@@ -95,14 +82,7 @@ function openPrsOf(threads: ReturnType<typeof useThreads>) {
   return prs;
 }
 
-function poolTightestRemaining(pool: LimitPool): number {
-  return displayLimitWindows(pool).reduce(
-    (lowest, window) => Math.min(lowest, window.remainingPercent),
-    100,
-  );
-}
-
-function Card({
+function Panel({
   icon,
   title,
   count,
@@ -111,133 +91,140 @@ function Card({
 }: {
   readonly icon: ReactNode;
   readonly title: ReactNode;
-  readonly count?: number;
+  readonly count?: number | undefined;
   readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
+  const headingId = useId();
   return (
-    <section className="flex min-h-0 min-w-0 flex-col rounded-xl border border-border/70 bg-card/60 shadow-xs/5 backdrop-blur-sm">
-      <div className="flex min-h-11 shrink-0 items-center gap-2.5 border-b border-border/50 px-4">
-        <span aria-hidden className="shrink-0 text-muted-foreground [&_svg]:size-4">
+    <section
+      aria-labelledby={headingId}
+      className="min-w-0 rounded-2xl border border-border/65 bg-card text-card-foreground shadow-xs/5"
+    >
+      <div className="flex min-h-13 items-center gap-2.5 border-b border-border/55 px-4 @md/home:px-5">
+        <span aria-hidden className="shrink-0 text-muted-foreground [&_svg]:size-4.5">
           {icon}
         </span>
-        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-        {count !== undefined && count > 0 ? (
-          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground tabular-nums">
+        <h2 id={headingId} className="text-base font-semibold tracking-tight">
+          {title}
+        </h2>
+        {count !== undefined ? (
+          <span className="min-w-5 rounded-md bg-foreground/7 px-1.5 py-0.5 text-center text-xs font-medium text-foreground/75 tabular-nums">
             {count}
           </span>
         ) : null}
-        <span className="flex-1" />
-        {action}
+        {action ? <div className="ms-auto">{action}</div> : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-1.5">{children}</div>
+      {children}
     </section>
   );
 }
 
 function EmptyLine({ icon, children }: { readonly icon: ReactNode; readonly children: ReactNode }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-4 py-6 text-center text-balance">
-      <span
-        aria-hidden
-        className="flex size-9 items-center justify-center rounded-full bg-foreground/5 text-muted-foreground [&_svg]:size-4.5"
-      >
+    <div className="flex items-center justify-center gap-2 px-4 py-7 text-sm text-muted-foreground">
+      <span aria-hidden className="[&_svg]:size-4">
         {icon}
       </span>
-      <EmptyDescription>{children}</EmptyDescription>
+      {children}
     </div>
   );
 }
 
-function StatTile({
-  icon,
-  value,
-  label,
-  tone = "default",
+function ThreadList({
+  threads,
+  projectNames,
+  now,
+  running = false,
 }: {
-  readonly icon: ReactNode;
-  readonly value: ReactNode;
-  readonly label: ReactNode;
-  readonly tone?: "default" | "active" | "warn";
+  readonly threads: Threads;
+  readonly projectNames: ReadonlyMap<string, string>;
+  readonly now: number;
+  readonly running?: boolean;
+}) {
+  const navigate = useNavigate();
+  const m = useMessages();
+  if (threads.length === 0) {
+    return running ? (
+      <EmptyLine icon={<CoffeeIcon />}>
+        <T>Nothing is running</T>
+      </EmptyLine>
+    ) : (
+      <EmptyLine icon={<MessageSquareDashedIcon />}>
+        <T>No recent threads</T>
+      </EmptyLine>
+    );
+  }
+  return (
+    <ul className="divide-y divide-border/35 p-1 @md/home:p-2">
+      {threads.map((thread) => {
+        const project = projectNames.get(scopedProjectKey(thread));
+        return (
+          <li key={`${thread.environmentId}:${thread.id}`}>
+            <button
+              type="button"
+              onClick={() =>
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+                })
+              }
+              className={rowClassName}
+            >
+              <span aria-hidden className="flex size-5 shrink-0 items-center justify-center">
+                {running ? (
+                  <span className="size-2 rounded-full bg-success ring-4 ring-success/12" />
+                ) : (
+                  <MessageSquareIcon className="size-4 text-muted-foreground" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 font-medium wrap-anywhere">{thread.title}</span>
+                {project ? (
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                    {project}
+                  </span>
+                ) : null}
+              </span>
+              <time
+                dateTime={thread.updatedAt}
+                className="shrink-0 text-xs text-muted-foreground tabular-nums"
+              >
+                {formatRelativeTimeLabel(thread.updatedAt, now, m)}
+              </time>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function ExpandButton({
+  expanded,
+  onToggle,
+}: {
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-border/70 bg-card/60 px-4 py-3 shadow-xs/5 backdrop-blur-sm">
-      <span
-        aria-hidden
-        className={cn(
-          "flex size-9 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4.5",
-          tone === "active"
-            ? "bg-primary/12 text-primary"
-            : tone === "warn"
-              ? "bg-destructive/12 text-destructive"
-              : "bg-foreground/6 text-muted-foreground",
-        )}
-      >
-        {icon}
-      </span>
-      <div className="flex min-w-0 flex-col">
-        <span
-          className={cn(
-            "text-2xl font-semibold leading-none tabular-nums",
-            tone === "warn" ? "text-destructive" : "text-foreground",
-          )}
-        >
-          {value}
-        </span>
-        <span className="mt-1 truncate text-xs font-medium text-muted-foreground">{label}</span>
-      </div>
+    <div className="flex justify-center border-t border-border/55 py-2">
+      <Button size="compact" variant="ghost" aria-expanded={expanded} onClick={onToggle}>
+        {expanded ? <T>Show less</T> : <T>Show more</T>}
+        <ChevronDownIcon aria-hidden className={cn(expanded && "rotate-180")} />
+      </Button>
     </div>
   );
 }
 
-function RunningNowCard() {
-  const threads = useThreads();
-  const navigate = useNavigate();
-  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
-  const running = runningThreadsOf(threads);
-  const open = (thread: (typeof running)[number]) =>
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-    });
-  return (
-    <Card icon={<ActivityIcon />} title={<T>Running now</T>} count={running.length}>
-      {running.length === 0 ? (
-        <EmptyLine icon={<CoffeeIcon />}>
-          <T>Nothing is running</T>
-        </EmptyLine>
-      ) : (
-        <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
-          {running.map((thread) => (
-            <li key={`${thread.environmentId}:${thread.id}`}>
-              <button
-                type="button"
-                onClick={() => open(thread)}
-                className={cn(rowClassName, "py-2.5")}
-              >
-                <span aria-hidden className="relative ms-1 flex size-2.5 shrink-0">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/70" />
-                  <span className="relative inline-flex size-2.5 rounded-full bg-primary" />
-                </span>
-                <span className="min-w-0 flex-1 truncate font-medium">{thread.title}</span>
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {formatRelativeTimeLabel(thread.updatedAt, nowMs)}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
-function OpenPrsCard() {
-  const threads = useThreads();
+function OpenPrsPanel({ threads }: { readonly threads: Threads }) {
   const openPr = useOpenPrLink();
-  const prs = openPrsOf(threads).slice(0, PR_LIMIT);
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
+  const prs = openPrsOf(threads);
+  const visible = expanded ? prs : prs.slice(0, PR_PREVIEW_COUNT);
   return (
-    <Card
+    <Panel
       icon={<PullRequestGlyph.pullRequest />}
       title={<T>Open pull requests</T>}
       count={prs.length}
@@ -247,9 +234,10 @@ function OpenPrsCard() {
           <T>No open pull requests</T>
         </EmptyLine>
       ) : (
-        <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
-          {prs.map((pr) => {
-            const Glyph = pr.isDraft ? PullRequestGlyph.draft : PullRequestGlyph.pullRequest;
+        <ul className="divide-y divide-border/35 p-1 @md/home:p-2">
+          {visible.map((pr) => {
+            const { Icon, label, toneClassName } =
+              PULL_REQUEST_STATE_PRESENTATION[pr.isDraft ? "draft" : "open"];
             return (
               <li key={pr.key}>
                 <a
@@ -257,175 +245,103 @@ function OpenPrsCard() {
                   onClick={(event) => openPr(event, pr.url)}
                   className={rowClassName}
                 >
-                  <Glyph
-                    aria-hidden
-                    className={cn(
-                      "size-4 shrink-0",
-                      pr.isDraft ? "text-muted-foreground" : "text-primary",
-                    )}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{pr.title}</span>
-                  <span className="flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                    <span className="max-w-32 truncate">{pr.repository.split("/").pop()}</span>
-                    <span className="font-medium tabular-nums">#{pr.number}</span>
+                  <Icon aria-hidden className={cn("size-4.5 shrink-0", toneClassName)} />
+                  <span className="min-w-0 flex-1">
+                    <span className="line-clamp-2 font-medium wrap-anywhere">{pr.title}</span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <span className="truncate">{pr.repository}</span>
+                      <span className="shrink-0 tabular-nums">#{pr.number}</span>
+                      {pr.isDraft ? (
+                        <span className="shrink-0 rounded bg-foreground/7 px-1.5">{m(label)}</span>
+                      ) : null}
+                    </span>
                   </span>
+                  <ChevronRightIcon
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground opacity-0 group-hover/row:opacity-100 group-focus-visible/row:opacity-100"
+                  />
                 </a>
               </li>
             );
           })}
         </ul>
       )}
-    </Card>
+      {prs.length > PR_PREVIEW_COUNT ? (
+        <ExpandButton expanded={expanded} onToggle={() => setExpanded(!expanded)} />
+      ) : null}
+    </Panel>
   );
 }
 
-function UsageCard() {
+function UsagePanel({ now }: { readonly now: number }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const navigate = useNavigate();
-  const now = Date.parse(`${useNowMinute()}:00Z`);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now).filter(
-    (pool) => displayLimitWindows(pool).length > 0,
-  );
+  const [expanded, setExpanded] = useState(false);
+  const accounts = collectLimitAccounts(presentations);
+  const visible = expanded ? accounts : accounts.slice(0, ACCOUNT_PREVIEW_COUNT);
   return (
-    <Card
-      icon={<ChartNoAxesColumnIcon />}
+    <Panel
+      icon={<GaugeIcon />}
       title={<T>Usage</T>}
+      count={accounts.length > 1 ? accounts.length : undefined}
       action={
-        <Button size="xs" variant="ghost-muted" onClick={() => void navigate({ to: "/usage" })}>
+        <Button size="compact" variant="ghost" onClick={() => void navigate({ to: "/usage" })}>
           <T>Details</T>
           <ChevronRightIcon aria-hidden />
         </Button>
       }
     >
-      {pools.length === 0 ? (
+      {accounts.length === 0 ? (
         <EmptyLine icon={<GaugeIcon />}>
           <T>No subscription limits reported</T>
         </EmptyLine>
       ) : (
-        <ul className="flex min-h-0 flex-1 flex-col justify-center gap-3.5 overflow-y-auto px-2.5 py-1.5">
-          {pools.map((pool) => {
-            const remaining = poolTightestRemaining(pool);
-            const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-            const color = barColor(pool.driver);
-            const low = remaining <= LOW_REMAINING_PERCENT;
-            return (
-              <li key={pool.driver} className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-2">
-                  <ProviderInstanceIcon
-                    driverKind={pool.driver}
-                    displayName={label}
-                    indicatorBackground="var(--card)"
-                    className="size-4 shrink-0"
-                    iconClassName="size-4"
-                  />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-                    {label}
-                  </span>
-                  <span
-                    className={cn(
-                      "shrink-0 text-sm font-semibold tabular-nums",
-                      low ? "text-destructive" : "text-foreground",
-                    )}
-                  >
-                    {usageLimitDisplayPercent(remaining, showUsed)}%
-                  </span>
-                </div>
-                <span className="h-2 overflow-hidden rounded-full bg-foreground/10">
-                  <span
-                    className={cn("block h-full rounded-full", low && "bg-destructive")}
-                    style={{
-                      width: `${remaining}%`,
-                      ...(low ? {} : { backgroundColor: color }),
-                    }}
-                  />
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+        <UsageAccountCards accounts={visible} now={now} showUsed={showUsed} />
       )}
-    </Card>
+      {accounts.length > ACCOUNT_PREVIEW_COUNT ? (
+        <ExpandButton expanded={expanded} onToggle={() => setExpanded(!expanded)} />
+      ) : null}
+    </Panel>
   );
 }
 
-function RecentThreadsCard() {
-  const threads = useThreads();
-  const navigate = useNavigate();
-  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
-  const recent = [...threads]
-    .filter((thread) => thread.archivedAt === null && thread.deletedAt === null)
+function ActivityPanels({
+  now,
+  projects,
+}: {
+  readonly now: number;
+  readonly projects: ReturnType<typeof useProjects>;
+}) {
+  const threads = useVisibleThreadShells().filter(
+    (thread) => thread.archivedAt === null && thread.deletedAt === null,
+  );
+  const projectNames = new Map(
+    projects.map((project) => [
+      scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
+      project.title,
+    ]),
+  );
+  const running = threads.filter(isRunning);
+  const recent = threads
+    .filter((thread) => !isRunning(thread))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, RECENT_LIMIT);
-  const open = (thread: (typeof recent)[number]) =>
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-    });
   return (
-    <Card icon={<ClockIcon />} title={<T>Recent</T>}>
-      {recent.length === 0 ? (
-        <EmptyLine icon={<MessageSquareDashedIcon />}>
-          <T>No threads yet</T>
-        </EmptyLine>
-      ) : (
-        <ul className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {recent.map((thread) => (
-            <li key={`${thread.environmentId}:${thread.id}`}>
-              <button
-                type="button"
-                onClick={() => open(thread)}
-                className={cn(rowClassName, "gap-2 py-1.5 text-xs")}
-              >
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                  {thread.title}
-                </span>
-                <span className="shrink-0 text-xs text-muted-foreground/70 tabular-nums">
-                  {formatRelativeTimeLabel(thread.updatedAt, nowMs)}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
-function HomeStats() {
-  const gt = useGT();
-  const threads = useThreads();
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const now = Date.parse(`${useNowMinute()}:00Z`);
-  const runningCount = runningThreadsOf(threads).length;
-  const prCount = openPrsOf(threads).length;
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now).filter(
-    (pool) => displayLimitWindows(pool).length > 0,
-  );
-  const tightest = pools.length
-    ? pools.reduce((lowest, pool) => Math.min(lowest, poolTightestRemaining(pool)), 100)
-    : null;
-  const usageLow = tightest !== null && tightest <= LOW_REMAINING_PERCENT;
-  return (
-    <div className="grid shrink-0 grid-cols-3 gap-4">
-      <StatTile
-        icon={<ActivityIcon />}
-        value={runningCount}
-        label={gt`Running now`}
-        tone={runningCount > 0 ? "active" : "default"}
-      />
-      <StatTile
-        icon={<PullRequestGlyph.pullRequest />}
-        value={prCount}
-        label={gt`Open pull requests`}
-      />
-      <StatTile
-        icon={<GaugeIcon />}
-        value={tightest === null ? "--" : `${usageLimitDisplayPercent(tightest, showUsed)}%`}
-        label={showUsed ? gt`Highest usage` : gt`Lowest limit left`}
-        tone={usageLow ? "warn" : "default"}
-      />
+    <div className="grid items-start gap-4 @[52rem]/home:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] @[52rem]/home:gap-5">
+      <div className="grid min-w-0 gap-4 @[52rem]/home:gap-5">
+        <Panel
+          icon={<ActivityIcon className={cn(running.length > 0 && "text-success-foreground")} />}
+          title={<T>Running now</T>}
+          count={running.length}
+        >
+          <ThreadList threads={running} projectNames={projectNames} now={now} running />
+        </Panel>
+        <Panel icon={<ClockIcon />} title={<T>Recent threads</T>}>
+          <ThreadList threads={recent} projectNames={projectNames} now={now} />
+        </Panel>
+      </div>
+      <OpenPrsPanel threads={threads} />
     </div>
   );
 }
@@ -434,37 +350,38 @@ export function HomePage() {
   const gt = useGT();
   const projects = useProjects();
   const contentArea = workspaceAreaProps("home", 1, gt({ context: "the home screen" })`Home`);
-  if (projects.filter((project) => project.archivedAt == null).length === 0) {
-    return <NoProjectsHero />;
-  }
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const today = new Date(now).toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "short",
+    day: "numeric",
+  });
+  if (!projects.some((project) => project.archivedAt == null)) return <NoProjectsHero />;
   return (
     <SidebarInset
       {...contentArea}
       role="main"
-      className="flex h-dvh min-h-0 flex-col overflow-hidden overscroll-none"
+      className="@container/home h-dvh min-h-0 overflow-hidden"
     >
-      {isElectron ? <WorkspacePageHeader electron /> : null}
-      <div
-        className="flex min-h-0 flex-1 flex-col gap-4 px-6 pt-4 pb-6"
-        style={{ background: HOME_BACKGROUND }}
-      >
-        <div className="flex shrink-0 items-baseline justify-between">
-          <h1 className="text-lg font-semibold tracking-tight text-foreground">
-            <T>Home</T>
-          </h1>
+      <WorkspacePageHeader electron={isElectron} className="border-b border-border/50">
+        <HouseIcon aria-hidden className="size-4 shrink-0 text-primary" />
+        <h1 className="truncate text-sm font-semibold tracking-tight">
+          <T>Home</T>
+        </h1>
+        <span className="hidden border-s border-border ps-3 text-xs text-muted-foreground @md/home:block">
+          {today}
+        </span>
+        <div className="ms-auto [-webkit-app-region:no-drag]">
+          <Button size="compact" onClick={() => openCommandPalette({ open: "new-thread-in" })}>
+            <PlusIcon aria-hidden />
+            <T>New thread</T>
+          </Button>
         </div>
-        <HomeStats />
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-2">
-          <RunningNowCard />
-          <OpenPrsCard />
-        </div>
-        <div className="grid h-56 min-h-0 shrink-0 grid-cols-1 gap-4 lg:grid-cols-5">
-          <div className="min-h-0 lg:col-span-3">
-            <UsageCard />
-          </div>
-          <div className="min-h-0 lg:col-span-2">
-            <RecentThreadsCard />
-          </div>
+      </WorkspacePageHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-gutter-both">
+        <div className="mx-auto grid max-w-[86rem] gap-4 p-3 @md/home:p-5 @[52rem]/home:gap-5 @[52rem]/home:p-6">
+          <UsagePanel now={now} />
+          <ActivityPanels now={now} projects={projects} />
         </div>
       </div>
     </SidebarInset>
